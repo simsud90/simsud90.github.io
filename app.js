@@ -9,7 +9,6 @@ canvas.width = 2048;
 canvas.height = 1536;
 let color = '#e88779', brushSize = 16, erasing = false;
 const pointers = new Map();
-const history = [];
 let dirty = false, saveTimer, restoring = true;
 const storageKey = 'little-play-drawing-v1';
 const palette = [
@@ -22,15 +21,9 @@ function persistDrawing() {
   clearTimeout(saveTimer);
   if (!dirty || restoring || pointers.size) return;
   try { localStorage.setItem(storageKey, canvas.toDataURL('image/png')); dirty = false; }
-  catch { announce('This device could not remember the picture. Use Save picture to keep it.'); }
+  catch { announce('This device could not remember the picture. Keep this page open to retain it.'); }
 }
 function scheduleSave() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(persistDrawing, 600); }
-function remember() {
-  history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
-  // Bound memory: one snapshot is about 12 MB.
-  if (history.length > 8) history.shift();
-  $('undo').disabled = false;
-}
 function endGesture(event) {
   if (!pointers.has(event.pointerId)) return;
   pointers.delete(event.pointerId);
@@ -45,6 +38,7 @@ function endAllGestures() {
 function route() {
   endAllGestures();
   if ($('player').open) closePlayer();
+  if ($('delete-dialog').open) $('delete-dialog').close();
   if ($('clear-dialog').open) $('clear-dialog').close();
   const requested = location.hash.slice(1);
   const active = pages.includes(requested) ? requested : 'home';
@@ -114,8 +108,86 @@ $('player-fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) exitPlayerFullscreen();
   else requestFullscreen($('player'));
 });
+const libraryKey = 'little-play-videos-v1';
+let library = { added: [], removed: [] };
+let libraryAvailable = true;
+let pendingDelete;
+try {
+  const saved = localStorage.getItem(libraryKey);
+  if (saved) {
+    const parsed = JSON.parse(saved);
+    if (!parsed || !Array.isArray(parsed.added) || !Array.isArray(parsed.removed) ||
+        !parsed.added.every(video => video && typeof video.title === 'string' && youtubeId(video.url)) ||
+        !parsed.removed.every(id => typeof id === 'string' && youtubeId(id) === id)) {
+      throw new Error('Invalid video library');
+    }
+    library = parsed;
+  }
+} catch {
+  libraryAvailable = false;
+  $('library-status').textContent = 'The saved video library could not be loaded. Video changes are disabled to protect it. Check this site\u2019s device storage and reload.';
+}
+function saveLibrary(next) {
+  if (!libraryAvailable) return false;
+  try { localStorage.setItem(libraryKey, JSON.stringify(next)); }
+  catch {
+    $('library-status').textContent = 'Could not save video changes on this device. Check available storage and browser permissions, then try again.';
+    return false;
+  }
+  library = next;
+  return true;
+}
+function askToDelete(video, id) {
+  if (!libraryAvailable || $('delete-dialog').open) return;
+  pendingDelete = id;
+  $('delete-name').textContent = video.title || 'A little video';
+  $('delete-dialog').showModal();
+}
+$('cancel-delete').addEventListener('click', () => $('delete-dialog').close());
+$('confirm-delete').addEventListener('click', () => {
+  const next = {
+    added: library.added.filter(video => youtubeId(video.url) !== pendingDelete),
+    removed: [...new Set([...library.removed, pendingDelete])],
+  };
+  if (!saveLibrary(next)) return;
+  $('delete-dialog').close();
+  renderVideos();
+  $('library-status').textContent = 'Video removed from this device.';
+  $('video-url').focus();
+});
+$('add-video').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!libraryAvailable) return;
+  const id = youtubeId($('video-url').value);
+  if (!id) { $('library-status').textContent = 'Paste a valid YouTube link or video ID.'; return; }
+  if (currentVideos().some(video => youtubeId(video.url) === id)) {
+    $('library-status').textContent = 'That video is already in your library.';
+    return;
+  }
+  const original = videos.find(video => youtubeId(video.url) === id);
+  const title = $('video-name').value.trim() || original?.title || 'A little video';
+  const next = {
+    added: [...library.added.filter(video => youtubeId(video.url) !== id), { title, url: `https://youtu.be/${id}` }],
+    removed: library.removed.filter(removed => removed !== id),
+  };
+  if (!saveLibrary(next)) return;
+  $('add-video').reset();
+  renderVideos();
+  $('library-status').textContent = 'Video added and saved on this device.';
+});
+function currentVideos() {
+  const addedIds = new Set(library.added.map(video => youtubeId(video.url)));
+  return [...videos.filter(video => !addedIds.has(youtubeId(video.url))), ...library.added]
+    .filter(video => !library.removed.includes(youtubeId(video.url)));
+}
 let invalidVideos = 0;
-for (const video of videos) {
+const cancelVideoHolds = new Set();
+function renderVideos() {
+  for (const cancel of cancelVideoHolds) cancel();
+  cancelVideoHolds.clear();
+  $('video-grid').replaceChildren();
+  invalidVideos = 0;
+  for (const video of currentVideos()) {
   const id = youtubeId(video.url);
   if (!id) { invalidVideos++; continue; }
   const button = document.createElement('button');
@@ -141,20 +213,57 @@ for (const video of videos) {
   caption.className = 'video-caption'; caption.textContent = video.title || 'A little video';
   const subtitle = document.createElement('small'); subtitle.textContent = video.subtitle || 'Tap to watch';
   caption.append(subtitle); button.append(art, caption);
-  button.addEventListener('click', () => openPlayer(video, id));
+  let holdTimer, holdPointer, startX, startY, suppressClick = false;
+  function cancelHold() { clearTimeout(holdTimer); holdPointer = undefined; }
+  cancelVideoHolds.add(cancelHold);
+  button.addEventListener('pointerdown', (event) => {
+    cancelHold();
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    holdPointer = event.pointerId;
+    startX = event.clientX; startY = event.clientY;
+    holdTimer = setTimeout(() => {
+      cancelHold();
+      suppressClick = true;
+      askToDelete(video, id);
+    }, 650);
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (event.pointerId === holdPointer && Math.hypot(event.clientX - startX, event.clientY - startY) > 12) {
+      suppressClick = true;
+      cancelHold();
+    }
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
+    button.addEventListener(type, cancelHold);
+  }
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('keydown', (event) => {
+    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); askToDelete(video, id); }
+  });
+  button.setAttribute('aria-description', 'Hold to remove. With a keyboard, press Delete to remove.');
+  button.addEventListener('click', (event) => {
+    if (suppressClick && event.detail !== 0) { suppressClick = false; return; }
+    openPlayer(video, id);
+  });
   $('video-grid').append(button);
+  }
+  videoStatus();
 }
 function videoStatus() {
-  $('video-status').textContent = !navigator.onLine ? 'Videos need an internet connection. You can still draw!' : !$('video-grid').children.length ? 'Your little library is waiting. Add videos in videos.js.' : invalidVideos ? `${invalidVideos} invalid video link(s) skipped. Check videos.js.` : '';
+  $('video-status').textContent = !navigator.onLine ? 'Videos need an internet connection. You can still draw!' : !$('video-grid').children.length ? 'Your little library is waiting. Paste a YouTube link below.' : invalidVideos ? `${invalidVideos} invalid video link(s) skipped. Check videos.js.` : '';
 }
 window.addEventListener('online', videoStatus);
 window.addEventListener('offline', videoStatus);
-videoStatus();
-
+window.addEventListener('blur', () => { for (const cancel of cancelVideoHolds) cancel(); });
+window.addEventListener('hashchange', () => { for (const cancel of cancelVideoHolds) cancel(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) for (const cancel of cancelVideoHolds) cancel(); });
+renderVideos();
 function selectTool(erase) {
   erasing = erase;
   for (const [id, selected] of [['brush', !erase], ['eraser', erase]]) {
-    $(id).classList.toggle('selected', selected); $(id).setAttribute('aria-pressed', String(selected));
+    $(id).classList.toggle('selected', selected);
+    $(id).setAttribute('aria-pressed', String(selected));
   }
 }
 for (const [name, hex] of palette) {
@@ -173,11 +282,21 @@ for (const [name, hex] of palette) {
 $('brush').addEventListener('click', () => selectTool(false));
 $('eraser').addEventListener('click', () => selectTool(true));
 const sizes = [8, 16, 30];
-const sizeNames = ['small', 'medium', 'big'];
+const sizeNames = ['thin', 'medium', 'thick'];
 $('size').addEventListener('click', () => {
-  const index = (sizes.indexOf(brushSize) + 1) % sizes.length; brushSize = sizes[index];
+  const index = (sizes.indexOf(brushSize) + 1) % sizes.length;
+  brushSize = sizes[index];
   $('size-dot').style.width = $('size-dot').style.height = `${brushSize}px`;
-  $('size').setAttribute('aria-label', `Brush size: ${sizeNames[index]}. Tap to change`);
+  $('size').setAttribute('aria-label', `Line thickness: ${sizeNames[index]}. Tap to change`);
+});
+$('clear').addEventListener('click', () => { endAllGestures(); $('clear-dialog').showModal(); });
+$('cancel-clear').addEventListener('click', () => $('clear-dialog').close());
+$('confirm-clear').addEventListener('click', () => {
+  endAllGestures();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  scheduleSave();
+  $('clear-dialog').close();
+  announce('New blank canvas ready.');
 });
 function point(event) {
   const rect = canvas.getBoundingClientRect();
@@ -199,10 +318,9 @@ function paint(from, to, stroke) {
 canvas.addEventListener('pointerdown', (event) => {
   if (restoring || (event.pointerType === 'mouse' && event.button !== 0)) return;
   event.preventDefault();
-  if (!pointers.size) remember();
   const rect = canvas.getBoundingClientRect();
   const start = point(event);
-  const stroke = { last: start, color, erase: erasing, width: erasing ? 48 : brushSize, scaleX: canvas.width / rect.width, scaleY: canvas.height / rect.height };
+  const stroke = { last: start, color, erase: erasing, width: erasing ? brushSize * 3 : brushSize, scaleX: canvas.width / rect.width, scaleY: canvas.height / rect.height };
   pointers.set(event.pointerId, stroke);
   canvas.setPointerCapture(event.pointerId);
   paint(start, start, stroke); dirty = true;
@@ -221,38 +339,16 @@ window.addEventListener('resize', endAllGestures);
 window.addEventListener('blur', endAllGestures);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { endAllGestures(); persistDrawing(); } });
 window.addEventListener('pagehide', () => { endAllGestures(); persistDrawing(); });
-$('undo').disabled = true;
-$('undo').addEventListener('click', () => {
-  endAllGestures(); const snapshot = history.pop();
-  if (snapshot) { ctx.putImageData(snapshot, 0, 0); scheduleSave(); }
-  $('undo').disabled = !history.length;
-});
-$('clear').addEventListener('click', () => { endAllGestures(); $('clear-dialog').showModal(); });
-$('cancel-clear').addEventListener('click', () => $('clear-dialog').close());
-$('confirm-clear').addEventListener('click', () => {
-  remember(); ctx.clearRect(0, 0, canvas.width, canvas.height); scheduleSave(); $('clear-dialog').close();
-});
-$('save').addEventListener('click', () => {
-  endAllGestures();
-  const image = document.createElement('canvas'); image.width = canvas.width; image.height = canvas.height;
-  const imageCtx = image.getContext('2d'); imageCtx.fillStyle = '#fffdf8'; imageCtx.fillRect(0, 0, image.width, image.height); imageCtx.drawImage(canvas, 0, 0);
-  image.toBlob((blob) => {
-    if (!blob) { announce('Could not save the picture. Please try again.'); return; }
-    const url = URL.createObjectURL(blob); const link = document.createElement('a');
-    link.href = url; link.download = `little-masterpiece-${new Date().toISOString().slice(0, 10)}.png`;
-    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-    announce('Picture ready to save.');
-  }, 'image/png');
-});
+function finishRestoring() { restoring = false; $('clear').disabled = false; }
 try {
   const saved = localStorage.getItem(storageKey);
   if (saved) {
     const image = new Image();
-    image.onload = () => { ctx.drawImage(image, 0, 0, canvas.width, canvas.height); restoring = false; };
-    image.onerror = () => { restoring = false; announce('The previous picture could not be restored.'); };
+    image.onload = () => { ctx.drawImage(image, 0, 0, canvas.width, canvas.height); finishRestoring(); };
+    image.onerror = () => { finishRestoring(); announce('The previous picture could not be restored.'); };
     image.src = saved;
-  } else restoring = false;
-} catch { restoring = false; announce('Automatic saving is unavailable on this device.'); }
+  } else finishRestoring();
+} catch { finishRestoring(); announce('Automatic saving is unavailable on this device.'); }
 
 let installPrompt;
 window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; $('install').hidden = false; });

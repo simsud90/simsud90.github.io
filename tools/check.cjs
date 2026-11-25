@@ -13,9 +13,11 @@ const elements = new Map();
 const drawingCalls = [];
 const context2d = {
   save() {}, restore() {}, scale() {}, beginPath() {},
-  arc(...args) { drawingCalls.push(['dot', ...args]); }, fill() {},
+  arc(...args) { drawingCalls.push(['dot', ...args]); },
+  fill() { drawingCalls.push(['paint', this.globalCompositeOperation, this.lineWidth]); },
   moveTo(...args) { drawingCalls.push(['move', ...args]); },
-  lineTo(...args) { drawingCalls.push(['line', ...args]); }, stroke() {},
+  lineTo(...args) { drawingCalls.push(['line', ...args]); },
+  stroke() { drawingCalls.push(['paint', this.globalCompositeOperation, this.lineWidth]); },
   getImageData() { return { snapshot: true }; },
   putImageData() { drawingCalls.push(['undo']); },
   clearRect() { drawingCalls.push(['clear']); },
@@ -38,10 +40,14 @@ function element() {
     toDataURL() { return 'data:image/png;base64,test'; },
     requestFullscreen() { sandbox.document.fullscreenElement = this; return Promise.resolve(); },
     showModal() { this.open = true; }, close() { this.open = false; },
+    focus() {}, reset() { elements.get('video-url').value = ''; elements.get('video-name').value = ''; },
+    value: '',
   };
 }
 for (const match of html.matchAll(/id="([^"]+)"/g)) elements.set(match[1], element());
 let fullscreenExits = 0;
+const stored = new Map(), timers = new Map();
+let nextTimer = 0, storageFails = false;
 const sandbox = {
   document: {
     getElementById: id => { assert.ok(elements.has(id), 'Missing HTML id ' + id); return elements.get(id); },
@@ -51,8 +57,12 @@ const sandbox = {
   window: { addEventListener() {}, scrollTo() {} },
   location: { hash: '#home', protocol: 'http:', hostname: 'localhost' },
   navigator: { onLine: true },
-  localStorage: { getItem() { return null; }, setItem() {} },
-  URL, setTimeout() { return 1; }, clearTimeout() {}, console,
+  localStorage: {
+    getItem(key) { return stored.get(key) || null; },
+    setItem(key, value) { if (storageFails) throw new Error('Storage full'); stored.set(key, value); },
+  },
+  URL, setTimeout(callback, delay) { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
+  clearTimeout(id) { timers.delete(id); }, console,
 };
 vm.createContext(sandbox);
 const videoSource = fs.readFileSync(path.join(root, 'videos.js'), 'utf8').replace('export const', 'const');
@@ -73,13 +83,13 @@ for (const card of elements.get('video-grid').children) {
   assert.equal(thumbnail.hidden, true, 'Unavailable thumbnails must reveal the fallback');
 }
 const canvas = elements.get('canvas');
+const click = id => elements.get(id).listeners.get('click')();
 function pointer(type, id, x, y) {
   canvas.listeners.get(type)({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, preventDefault() {} });
 }
 pointer('pointerdown', 1, 10, 20);
 pointer('pointerdown', 2, 100, 200);
 assert.equal(evaluate('pointers.size'), 2);
-assert.equal(evaluate('history.length'), 1, 'Simultaneous fingers must share an undo gesture');
 pointer('pointermove', 1, 30, 40);
 pointer('pointermove', 2, 120, 220);
 assert.deepEqual(drawingCalls.filter(call => call[0] === 'move'), [['move', 10, 20], ['move', 100, 200]], 'Each finger must keep its own previous position');
@@ -87,19 +97,58 @@ pointer('pointercancel', 1, 30, 40);
 assert.equal(evaluate('pointers.size'), 1);
 pointer('lostpointercapture', 2, 120, 220);
 assert.equal(evaluate('pointers.size'), 0);
-elements.get('undo').listeners.get('click')();
-assert.equal(evaluate('history.length'), 0);
-assert.equal(elements.get('undo').disabled, true);
 pointer('pointerdown', 3, 40, 50);
 evaluate('endAllGestures()');
 assert.equal(evaluate('pointers.size'), 0);
-elements.get('confirm-clear').listeners.get('click')();
-assert.ok(drawingCalls.some(call => call[0] === 'clear'));
+evaluate('persistDrawing()');
+assert.ok(stored.has('little-play-drawing-v1'), 'Drawing still autosaves without extra controls');
+assert.equal(elements.get('colors').children.length, 6);
+elements.get('colors').children[1].listeners.get('click')();
+pointer('pointerdown', 4, 20, 30);
+assert.equal(evaluate('pointers.get(4).color'), '#e8b94b');
+pointer('pointerup', 4, 20, 30);
+for (const removed of ['undo', 'save']) assert.equal(elements.has(removed), false);
+click('eraser');
+assert.equal(elements.get('eraser').attributes['aria-pressed'], 'true');
+pointer('pointerdown', 5, 20, 30);
+assert.deepEqual(drawingCalls.at(-1), ['paint', 'destination-out', 48]);
+click('brush');
+pointer('pointermove', 5, 30, 40);
+assert.deepEqual(drawingCalls.at(-1), ['paint', 'destination-out', 48], 'Changing tools must not alter an in-progress stroke');
+pointer('pointerup', 5, 30, 40);
+pointer('pointerdown', 6, 20, 30);
+assert.deepEqual(drawingCalls.at(-1), ['paint', 'source-over', 16], 'Pen must draw rather than erase');
+pointer('pointerup', 6, 20, 30);
+for (const [width, name] of [[30, 'thick'], [8, 'thin'], [16, 'medium']]) {
+  click('size');
+  pointer('pointerdown', 7, 20, 30);
+  assert.deepEqual(drawingCalls.at(-1), ['paint', 'source-over', width]);
+  assert.match(elements.get('size').attributes['aria-label'], new RegExp(name));
+  pointer('pointerup', 7, 20, 30);
+}
+click('eraser');
+elements.get('colors').children[2].listeners.get('click')();
+pointer('pointerdown', 8, 20, 30);
+assert.deepEqual(drawingCalls.at(-1), ['paint', 'source-over', 16], 'Choosing a color must restore the pen');
+assert.equal(evaluate('pointers.get(8).color'), '#79a782');
+assert.equal(elements.get('brush').attributes['aria-pressed'], 'true');
+assert.equal(elements.get('clear').disabled, false);
+click('clear');
+assert.equal(evaluate('pointers.size'), 0, 'Opening new canvas confirmation must finish active gestures');
+assert.equal(elements.get('clear-dialog').open, true);
+click('cancel-clear');
+assert.equal(drawingCalls.some(call => call[0] === 'clear'), false, 'Cancel must preserve the drawing');
+click('clear');
+click('confirm-clear');
+assert.equal(elements.get('clear-dialog').open, false);
+assert.equal(drawingCalls.at(-1)[0], 'clear', 'Confirm must clear the actual drawing');
+assert.equal(evaluate('dirty'), true, 'Blank canvas must be scheduled for autosave');
+evaluate('persistDrawing()');
+assert.equal(evaluate('dirty'), false);
 const player = elements.get('player');
 const frame = elements.get('player-frame');
-const click = id => elements.get(id).listeners.get('click')();
 for (const action of ['back', 'cancel']) {
-  elements.get('video-grid').children[0].listeners.get('click')();
+  elements.get('video-grid').children[0].listeners.get('click')({ detail: 1 });
   assert.equal(player.open, true);
   assert.equal(sandbox.document.fullscreenElement, player);
   const iframe = frame.children[0];
@@ -113,7 +162,7 @@ for (const action of ['back', 'cancel']) {
   assert.equal(frame.children.length, 0, 'Closing must remove the playing iframe');
   assert.equal(fullscreenExits, before + 1);
 }
-elements.get('video-grid').children[0].listeners.get('click')();
+elements.get('video-grid').children[0].listeners.get('click')({ detail: 1 });
 const playingFrame = frame.children[0];
 click('player-fullscreen');
 assert.equal(sandbox.document.fullscreenElement, null, 'Square must leave fullscreen immediately');
@@ -124,11 +173,82 @@ assert.equal(sandbox.document.fullscreenElement, player, 'Square must reenter fu
 assert.equal(frame.children[0], playingFrame);
 click('close-player');
 player.requestFullscreen = undefined;
-elements.get('video-grid').children[0].listeners.get('click')();
+elements.get('video-grid').children[0].listeners.get('click')({ detail: 1 });
 click('player-fullscreen');
 assert.equal(player.open, true);
 click('close-player');
 assert.equal(player.open, false, 'Back must work without browser fullscreen support');
+function submitVideo(url, title = '') {
+  elements.get('video-url').value = url;
+  elements.get('video-name').value = title;
+  elements.get('add-video').listeners.get('submit')({ preventDefault() {} });
+}
+submitVideo('https://example.com/not-youtube');
+assert.equal(elements.get('video-grid').children.length, 8);
+assert.match(elements.get('library-status').textContent, /valid YouTube/);
+submitVideo('https://youtu.be/XqZsoesa55w', '<b>My pasted video</b>');
+assert.equal(elements.get('video-grid').children.length, 9);
+assert.equal(elements.get('video-grid').children[8].children[1].textContent, '<b>My pasted video</b>');
+submitVideo('https://youtube.com/watch?v=XqZsoesa55w');
+assert.equal(elements.get('video-grid').children.length, 9, 'Equivalent links must not add duplicates');
+storageFails = true;
+submitVideo('https://youtu.be/abcdefghijk');
+assert.equal(elements.get('video-grid').children.length, 9, 'Failed writes must not appear successful');
+assert.match(elements.get('library-status').textContent, /Could not save/);
+storageFails = false;
+const touch = { pointerId: 7, isPrimary: true, button: 0, clientX: 20, clientY: 20 };
+const deleteDialog = elements.get('delete-dialog');
+let card = elements.get('video-grid').children[0];
+function finishHold() {
+  const timer = [...timers.entries()].find(([, timer]) => timer.delay === 650);
+  assert.ok(timer, 'Long press must use the 650ms threshold');
+  timers.delete(timer[0]); timer[1].callback();
+}
+card.listeners.get('pointerdown')(touch);
+card.listeners.get('pointerup')(touch);
+assert.equal([...timers.values()].some(timer => timer.delay === 650), false, 'Short taps cancel deletion');
+for (const event of ['pointercancel', 'pointerleave', 'lostpointercapture']) {
+  card.listeners.get('pointerdown')(touch);
+  card.listeners.get(event)(touch);
+  assert.equal([...timers.values()].some(timer => timer.delay === 650), false, event);
+}
+card.listeners.get('pointerdown')(touch);
+card.listeners.get('pointermove')({ ...touch, clientX: 40 });
+assert.equal([...timers.values()].some(timer => timer.delay === 650), false, 'Scrolling cancels deletion');
+card.listeners.get('pointerdown')(touch);
+finishHold();
+assert.equal(deleteDialog.open, true);
+card.listeners.get('click')({ detail: 1 });
+assert.equal(player.open, false, 'Long press must not also start playback');
+click('cancel-delete');
+assert.equal(elements.get('video-grid').children.length, 9, 'Cancel must preserve the library');
+card.listeners.get('pointerdown')(touch);
+finishHold();
+storageFails = true;
+click('confirm-delete');
+assert.equal(deleteDialog.open, true);
+assert.equal(elements.get('video-grid').children.length, 9);
+storageFails = false;
+click('confirm-delete');
+assert.equal(elements.get('video-grid').children.length, 8);
+const deletedId = JSON.parse(stored.get('little-play-videos-v1')).removed[0];
+assert.ok(deletedId, 'Default-video deletions must persist');
+const reloaded = vm.createContext({ ...sandbox });
+vm.runInContext(videoSource + '\n' + appSource, reloaded);
+assert.equal(elements.get('video-grid').children.length, 8, 'Reload must retain additions and deletions');
+assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, '<b>My pasted video</b>');
+submitVideo(deletedId);
+assert.equal(elements.get('video-grid').children.length, 9, 'Pasting a deleted link restores it once');
+card = elements.get('video-grid').children.find(card => card.children[1].textContent === '<b>My pasted video</b>');
+card.listeners.get('keydown')({ key: 'Delete', preventDefault() {} });
+click('confirm-delete');
+assert.equal(elements.get('video-grid').children.length, 8);
+assert.equal(JSON.parse(stored.get('little-play-videos-v1')).added.some(video => video.url.includes('XqZsoesa55w')), false, 'Custom videos can be deleted too');
+stored.set('little-play-videos-v1', '{broken');
+vm.runInContext(videoSource + '\n' + appSource, vm.createContext({ ...sandbox }));
+assert.match(elements.get('library-status').textContent, /could not be loaded/);
+submitVideo('https://youtu.be/XqZsoesa55w');
+assert.equal(stored.get('little-play-videos-v1'), '{broken', 'Unreadable storage must not be overwritten');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
 for (const icon of manifest.icons) {
   const bytes = fs.readFileSync(path.join(root, icon.src));
@@ -138,4 +258,4 @@ for (const icon of manifest.icons) {
 const serviceWorker = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const assetList = vm.runInNewContext(serviceWorker.match(/const ASSETS = (\[[^;]+\]);/)[1]);
 for (const asset of assetList) assert.ok(fs.existsSync(path.join(root, asset)), 'Missing offline asset ' + asset);
-console.log('Passed: JavaScript syntax, video URL validation, independent multitouch strokes, grouped undo, pointer cancellation, clearing, single-button player exit, dialog cancellation, fullscreen toggling without interrupting playback, fullscreen fallback, player cleanup, manifest icon sizes, and offline asset completeness.');
+console.log('Passed: syntax, video URLs, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');
