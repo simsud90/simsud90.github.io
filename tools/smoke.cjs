@@ -8,7 +8,7 @@ server.once('error', error => { clearTimeout(timeout); console.error(error); pro
 server.stdout.once('data', async () => {
   clearTimeout(timeout);
   try {
-    for (const [resource, mime] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/videos.js', 'text/javascript'], ['/styles.css', 'text/css'], ['/sw.js', 'text/javascript'], ['/manifest.webmanifest', 'application/manifest+json'], ['/icons/icon-192.png', 'image/png'], ['/icons/icon-512.png', 'image/png']]) {
+    for (const [resource, mime] of [['/', 'text/html'], ['/recover.html', 'text/html'], ['/app.js', 'text/javascript'], ['/videos.js', 'text/javascript'], ['/styles.css', 'text/css'], ['/sw.js', 'text/javascript'], ['/manifest.webmanifest', 'application/manifest+json'], ['/icons/icon-192.png', 'image/png'], ['/icons/icon-512.png', 'image/png']]) {
       const response = await fetch('http://127.0.0.1:8080' + resource);
       assert.equal(response.status, 200, resource);
       assert.equal(response.headers.get('content-type'), mime);

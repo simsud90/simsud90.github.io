@@ -18,6 +18,8 @@ On Watch, tap **Export URLs** below the add-video form to download `little-play-
 
 Tap **Import URLs** to choose a backup or a plain text file with one YouTube link or ID per line. Import adds missing videos, keeps existing videos and titles, and reports skipped duplicates and invalid links. A previously removed video returns if its link is in the file. To transfer links to another device, copy the file there and import it on that device.
 
+If Watch opens with no tiles, leave the site data intact. Open [Recover saved links](./recover.html) on the same site, device, and browser profile you used to add the links. This page works independently of the app and can download your added links and titles without changing the saved library. Use **Open Watch** to retry the app.
+
 ### Built-in videos
 Edit **videos.js** to change the built-in library. Each entry has a title, subtitle, and URL. YouTube thumbnails are generated automatically from the URL; optional emoji and background color fields customize the fallback if an image fails to load. Reload while connected to pick up edits. Local removals remain hidden after built-in library updates. Preview every selection yourself, including whether embedding is enabled.
 
@@ -41,4 +43,4 @@ Run **node tools/check.cjs** for syntax, video URL validation, backup and import
 Use the target tablet to check simultaneous fingers, a resting second finger, palette and tool selection, line thickness, erasing, confirmed clearing, pointer cancellation, rotation, relaunch persistence, pasting links, long-press removal versus scrolling, offline launch, installation, and video/fullscreen behavior. Review your selected videos.
 
 ## Updating
-Serve every file, including the icons directory. If changing the offline asset list, increment the cache version in sw.js. Connected reloads fetch the newest files; open sessions use their currently loaded code until reloaded.
+Serve every file, including the icons directory. If changing the offline asset list, increment the cache version in sw.js. When updating the script or stylesheet, change the corresponding version in both index.html and sw.js so browsers fetch matching files. Connected reloads fetch the newest files; open sessions use their currently loaded code until reloaded.

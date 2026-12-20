@@ -263,6 +263,22 @@ assert.equal(elements.get('video-grid').children.length, 11);
 
 // Restore the earlier library for the reload and manual recovery checks.
 stored.set('little-play-videos-v1', beforeImport);
+// The tab still has the later import in memory. It must not replace another tab's saved data.
+submitVideo('ZYXWVUTSRQP');
+assert.equal(stored.get('little-play-videos-v1'), beforeImport);
+assert.match(elements.get('library-status').textContent, /Reload before editing/);
+
+// A cached page from before the backup controls were added can run the new script.
+const previousPage = vm.createContext({
+  ...sandbox,
+  document: {
+    ...sandbox.document,
+    getElementById: id => ['export-urls', 'import-urls', 'url-file'].includes(id) ? null : sandbox.document.getElementById(id),
+  },
+});
+vm.runInContext(videoSource + '\n' + appSource, previousPage);
+assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, '<b>My pasted video</b>');
+assert.equal(stored.get('little-play-videos-v1'), beforeImport, 'Loading an older page must not change saved links');
 const reloaded = vm.createContext({ ...sandbox });
 vm.runInContext(videoSource + '\n' + appSource, reloaded);
 assert.equal(elements.get('video-grid').children.length, 8, 'Reload must retain additions and deletions');
@@ -287,5 +303,8 @@ for (const icon of manifest.icons) {
 }
 const serviceWorker = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const assetList = vm.runInNewContext(serviceWorker.match(/const ASSETS = (\[[^;]+\]);/)[1]);
-for (const asset of assetList) assert.ok(fs.existsSync(path.join(root, asset)), 'Missing offline asset ' + asset);
-console.log('Passed: syntax, video URLs, URL export/import, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');
+for (const asset of assetList) assert.ok(fs.existsSync(path.join(root, asset.split('?')[0])), 'Missing offline asset ' + asset);
+for (const [, url] of html.matchAll(/(?:href|src)="((?:app\.js|styles\.css)[^"]*)"/g)) {
+  assert.ok(assetList.includes('./' + url), 'Missing versioned offline asset ' + url);
+}
+console.log('Passed: syntax, cached page startup, stale tab protection, video URLs, URL export/import, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');

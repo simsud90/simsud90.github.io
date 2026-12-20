@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Recover saved links • Little Play</title>
+  <style>
+    body{max-width:38rem;margin:5vh auto;padding:0 20px;font:17px/1.5 system-ui,sans-serif;background:#fcf7ed;color:#343f38}
+    h1{font-size:1.6rem}
+    a{color:#345c45}
+    #download{background:#426c55;color:white;border-radius:14px;padding:12px 18px;text-decoration:none}
+    #download:not([hidden]){display:inline-block}
+    textarea{width:100%;box-sizing:border-box;border:1px solid #c6cbbb;border-radius:12px;padding:12px;font-size:16px}
+  </style>
+</head>
+<body>
+  <h1>Recover saved links</h1>
+  <p>This page reads the videos you added in this browser. It leaves your library unchanged and keeps the links on this device.</p>
+  <p id="status" role="status">Checking for saved videos…</p>
+  <a id="download" download="little-play-recovered.json" hidden>Download backup</a>
+  <div id="preview" hidden>
+    <p>Keep this file somewhere safe. You can use <strong>Import URLs</strong> on Watch to restore missing videos or copy the links below.</p>
+    <textarea id="links" aria-label="Saved links" rows="8" readonly></textarea>
+  </div>
+  <p><a href="./?v=5#videos">Open Watch</a></p>
+  <script>
+    // Keep recovery independent of the app scripts and any cached page version.
+    const statusText = document.getElementById('status');
+    const download = document.getElementById('download');
+    function readLinks() {
+      let raw;
+      try { raw = localStorage.getItem('little-play-videos-v1'); }
+      catch {
+        statusText.textContent = 'This browser could not access site storage. Check site permissions without clearing site data.';
+        return;
+      }
+      if (raw === null) {
+        statusText.textContent = 'No saved library was found here. Try the same browser, profile and site address you used to add the links. Keep site data intact.';
+        return;
+      }
+      let entries;
+      try {
+        const saved = JSON.parse(raw);
+        entries = saved.added.filter(video => video && typeof video.url === 'string' && video.url.trim());
+      } catch {
+        statusText.textContent = 'The saved data could not be read as a library. Download the original data for recovery before making changes.';
+        download.download = 'little-play-original.txt';
+        download.textContent = 'Download original data';
+        download.href = URL.createObjectURL(new Blob([raw], { type: 'text/plain' }));
+        download.hidden = false;
+        return;
+      }
+      statusText.textContent = 'Found ' + entries.length + (entries.length === 1 ? ' saved link.' : ' saved links.') + ' Built-in videos are excluded.';
+      if (!entries.length) return;
+      download.href = URL.createObjectURL(new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' }));
+      download.hidden = false;
+      document.getElementById('links').value = entries.map(video => video.url).join('\n');
+      document.getElementById('preview').hidden = false;
+    }
+    readLinks();
+  </script>
+</body>
+</html>

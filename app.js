@@ -105,10 +105,11 @@ const libraryKey = 'little-play-videos-v1';
 let library = { added: [], removed: [] };
 let libraryAvailable = true;
 let pendingDelete;
+let savedLibrary;
 try {
-  const saved = localStorage.getItem(libraryKey);
-  if (saved) {
-    const parsed = JSON.parse(saved);
+  savedLibrary = localStorage.getItem(libraryKey);
+  if (savedLibrary !== null) {
+    const parsed = JSON.parse(savedLibrary);
     if (!parsed || !Array.isArray(parsed.added) || !Array.isArray(parsed.removed) ||
         !parsed.added.every(video => video && typeof video.title === 'string' && youtubeId(video.url)) ||
         !parsed.removed.every(id => typeof id === 'string' && youtubeId(id) === id)) {
@@ -118,13 +119,23 @@ try {
   }
 } catch {
   libraryAvailable = false;
-  $('export-urls').disabled = $('import-urls').disabled = true;
+  for (const id of ['export-urls', 'import-urls']) {
+    if ($(id)) $(id).disabled = true;
+  }
   $('library-status').textContent = 'The saved video library could not be loaded. Video changes are disabled to protect it. Check this site\u2019s device storage and reload.';
 }
 function saveLibrary(next) {
   if (!libraryAvailable) return false;
-  try { localStorage.setItem(libraryKey, JSON.stringify(next)); }
-  catch {
+  try {
+    // A tab opened before another tab saved links must not overwrite those changes.
+    if (localStorage.getItem(libraryKey) !== savedLibrary) {
+      $('library-status').textContent = 'The saved library has changed. Reload before editing. You can export the links shown here first.';
+      return false;
+    }
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(libraryKey, serialized);
+    savedLibrary = serialized;
+  } catch {
     $('library-status').textContent = 'Could not save video changes on this device. Check available storage and browser permissions, then try again.';
     return false;
   }
@@ -197,7 +208,8 @@ function exportUrls() {
     .map(({ url, title }) => ({ url, title }));
   return JSON.stringify(entries, null, 2);
 }
-$('export-urls').addEventListener('click', () => {
+// The previous cached page has no backup controls. Its library must still load.
+$('export-urls')?.addEventListener('click', () => {
   if (!libraryAvailable) return;
   const file = new Blob([exportUrls()], { type: 'application/json' });
   const link = document.createElement('a');
@@ -226,8 +238,8 @@ function importUrls(text) {
     (duplicates ? ` Skipped ${duplicates} duplicate${duplicates === 1 ? '' : 's'}.` : '') +
     (invalid ? ` Skipped ${invalid} invalid link${invalid === 1 ? '' : 's'}.` : '');
 }
-$('import-urls').addEventListener('click', () => $('url-file').click());
-$('url-file').addEventListener('change', async (event) => {
+$('import-urls')?.addEventListener('click', () => $('url-file').click());
+$('url-file')?.addEventListener('change', async (event) => {
   const file = event.target.files[0];
   if (!file || !libraryAvailable) return;
   event.target.value = '';
