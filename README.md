@@ -9,12 +9,12 @@ For a tablet, deploy these files to an HTTPS static host. Visiting an ordinary H
 On iPad: open in Safari, choose Share → Add to Home Screen. On Android: use the browser’s Install app menu. The home page and drawing tools work offline after one successful connected visit. Videos always require internet.
 
 ## Choose videos
-Paste a YouTube link into **YouTube link** below the video grid on the watch page and tap **Add video**. An optional title labels the card; otherwise it uses "A little video". Normal YouTube links, short links, shorts, live links, embed links, and raw video IDs are supported. Equivalent links cannot be added twice.
+Paste a YouTube link into **YouTube link** below the video grid on the watch page and tap **Add video**. The app saves the link immediately, then asks YouTube for the title and channel using the video ID. If the lookup fails, the link stays saved as "A little video". The app retries when you return to Watch or reconnect. Normal YouTube links, short links, shorts, live links, embed links, and raw video IDs are supported. Equivalent links cannot be added twice.
 
 Hold a video card for 650 ms, then confirm **Remove video**. Moving your finger to scroll cancels the hold; ordinary taps still play videos. Keyboard users can focus a card and press Delete or Backspace. Both added links and removals are saved in localStorage on this browser/device, including when removing a built-in video. Paste a removed link again to restore it. Nothing syncs between devices; clearing site data resets the library. Storage errors are displayed rather than pretending changes were saved.
 
 ### Back up or import links
-On Watch, tap **Export URLs** below the add-video form to download `little-play-videos.json`. This backup includes the URLs and titles of all visible videos, including built-in videos. Removed videos and the drawing are excluded.
+On Watch, tap **Export URLs** below the add-video form to download `little-play-videos.json`. This backup includes the URLs, titles, and available channel names of all visible videos, including built-in videos. Removed videos and the drawing are excluded.
 
 Tap **Import URLs** to choose a backup or a plain text file with one YouTube link or ID per line. Import adds missing videos, keeps existing videos and titles, and reports skipped duplicates and invalid links. A previously removed video returns if its link is in the file. To transfer links to another device, copy the file there and import it on that device.
 
@@ -33,7 +33,7 @@ Videos open in a viewport-filling player and request browser fullscreen on tap. 
 Some browsers, particularly iPad Safari, limit programmatic fullscreen; the player still fills the app. Escape can exit browser fullscreen first; when delivered to the player dialog, it closes the video. Mobile system Back and Overview/Recent Apps retain their browser/OS behavior; a website cannot intercept Overview or enforce a system-button exit combination. Autoplay with sound can also require a second tap under browser policy. This app is not a device kiosk or parental-control boundary.
 
 ## Drawing
-The drawing page contains a canvas, six-color palette, pen, eraser, line thickness, and new blank canvas controls. Tap the thickness button to cycle through medium, thick, and thin strokes; it also changes the eraser size. Choosing a color switches back to the pen. New blank canvas asks for confirmation before clearing the current drawing. Tap the house in the toolbar to return home. Each finger or pen gets an independent stroke using Pointer Events and pointer capture. Canvas gestures do not scroll or zoom the page; page-level zoom remains available for accessibility. Rotation retains the picture, adapting it to the new canvas proportions.
+The toolbar above the canvas contains Home, a six-color palette, a pen, an eraser, line thickness, and a new blank canvas button. Tap the thickness button to cycle through medium, thick, and thin strokes; it also changes the eraser size. Choosing a color switches back to the pen. New blank canvas asks for confirmation before clearing the current drawing. Tap the house in the toolbar to return home. Each finger or pen gets an independent stroke using Pointer Events and pointer capture. Canvas gestures do not scroll or zoom the page; page-level zoom remains available for accessibility. Rotation retains the picture, adapting it to the new canvas proportions.
 
 The latest drawing is automatically stored only in localStorage on this device, including erasing and starting a blank canvas. Storage can be unavailable, full, or cleared by the browser; this is not a permanent backup. Export and undo controls remain omitted.
 

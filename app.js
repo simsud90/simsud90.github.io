@@ -167,6 +167,56 @@ function currentVideos() {
     .filter(video => !removedIds.has(youtubeId(video.url)));
 }
 
+// Only newly added videos with missing details are queued. Older custom titles stay intact.
+const detailsQueue = new Set();
+const updateCaptions = new Map();
+let loadingDetails = false;
+
+async function youtubeDetails(id) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+    const response = await fetch(`https://www.youtube.com/oembed?url=${url}&format=json`, {
+      signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer',
+    });
+    if (!response.ok) return null;
+    const { title, author_name: channel } = await response.json();
+    if (typeof title !== 'string' || !title.trim() || typeof channel !== 'string' || !channel.trim()) return null;
+    return { title: title.trim(), subtitle: channel.trim() };
+  } catch {
+    // The link is already saved. Retry on the next visit to Watch or when back online.
+    return null;
+  } finally { clearTimeout(timeout); }
+}
+
+async function loadDetails(entries = library.added) {
+  if (!navigator.onLine || $('videos').hidden) return;
+  for (const video of entries) {
+    if (video.pendingDetails) detailsQueue.add(video);
+  }
+  if (loadingDetails) return;
+  loadingDetails = true;
+  try {
+    // Process imports one at a time and keep the latest library if other links change.
+    for (const video of detailsQueue) {
+      if (!navigator.onLine) break;
+      const id = youtubeId(video.url);
+      const details = library.added.includes(video) && await youtubeDetails(id);
+      detailsQueue.delete(video);
+      if (!details || !library.added.includes(video)) continue;
+      const updated = {
+        url: video.url,
+        title: video.title === 'A little video' ? details.title : video.title,
+        subtitle: video.subtitle || details.subtitle,
+      };
+      const added = library.added.map(item => item === video ? updated : item);
+      if (!saveLibrary({ ...library, added })) break;
+      updateCaptions.get(id)?.(updated);
+    }
+  } finally { loadingDetails = false; }
+}
+
 // Validate the whole batch before saving, including duplicates within the file.
 function addVideos(entries) {
   const existing = new Set(currentVideos().map(video => youtubeId(video.url)));
@@ -178,7 +228,11 @@ function addVideos(entries) {
     if (existing.has(id) || additions.has(id)) { duplicates++; continue; }
     const original = videos.find(video => youtubeId(video.url) === id);
     const name = typeof entry.title === 'string' ? entry.title.trim().slice(0, 120) : '';
-    additions.set(id, { title: name || original?.title || 'A little video', url: `https://youtu.be/${id}` });
+    const channel = typeof entry.subtitle === 'string' ? entry.subtitle.trim().slice(0, 120) : '';
+    const video = { title: name || original?.title || 'A little video', url: `https://youtu.be/${id}` };
+    if (channel || original?.subtitle) video.subtitle = channel || original.subtitle;
+    if (!video.subtitle || video.title === 'A little video') video.pendingDetails = true;
+    additions.set(id, video);
   }
   if (additions.size) {
     const next = {
@@ -187,6 +241,7 @@ function addVideos(entries) {
     };
     if (!saveLibrary(next)) return null;
     renderVideos();
+    loadDetails(additions.values());
   }
   return { added: additions.size, duplicates, invalid };
 }
@@ -194,7 +249,7 @@ function addVideos(entries) {
 $('add-video').addEventListener('submit', (event) => {
   event.preventDefault();
   if (!libraryAvailable) return;
-  const result = addVideos([{ url: $('video-url').value, title: $('video-name').value }]);
+  const result = addVideos([$('video-url').value]);
   if (!result) return;
   if (result.invalid) { $('library-status').textContent = 'Paste a valid YouTube link or video ID.'; return; }
   if (result.duplicates) { $('library-status').textContent = 'That video is already in your library.'; return; }
@@ -205,7 +260,7 @@ $('add-video').addEventListener('submit', (event) => {
 function exportUrls() {
   const entries = currentVideos()
     .filter(video => youtubeId(video.url))
-    .map(({ url, title }) => ({ url, title }));
+    .map(({ url, title, subtitle }) => ({ url, title, subtitle }));
   return JSON.stringify(entries, null, 2);
 }
 // The previous cached page has no backup controls. Its library must still load.
@@ -258,14 +313,14 @@ const cancelVideoHolds = new Set();
 function renderVideos() {
   for (const cancel of cancelVideoHolds) cancel();
   cancelVideoHolds.clear();
+  updateCaptions.clear();
   $('video-grid').replaceChildren();
   invalidVideos = 0;
-  for (const video of currentVideos()) {
+  for (let video of currentVideos()) {
   const id = youtubeId(video.url);
   if (!id) { invalidVideos++; continue; }
   const button = document.createElement('button');
   button.className = 'video-card';
-  button.setAttribute('aria-label', `Watch ${video.title}`);
   const art = document.createElement('span');
   art.className = 'video-art';
   art.style.setProperty('--tile', /^#[0-9a-f]{6}$/i.test(video.color || '') ? video.color : '#e7eddc');
@@ -283,9 +338,20 @@ function renderVideos() {
   play.className = 'video-play'; play.textContent = '▶'; play.setAttribute('aria-hidden', 'true');
   art.append(emoji, thumbnail, play);
   const caption = document.createElement('span');
-  caption.className = 'video-caption'; caption.textContent = video.title || 'A little video';
-  const subtitle = document.createElement('small'); subtitle.textContent = video.subtitle || 'Tap to watch';
-  caption.append(subtitle); button.append(art, caption);
+  caption.className = 'video-caption';
+  const title = document.createElement('span');
+  title.className = 'video-title';
+  const subtitle = document.createElement('small');
+  caption.append(title, subtitle);
+  button.append(art, caption);
+  function updateCaption(next) {
+    video = next;
+    title.textContent = video.title || 'A little video';
+    subtitle.textContent = video.subtitle || 'Tap to watch';
+    button.setAttribute('aria-label', `Watch ${title.textContent}${video.subtitle ? ' — ' + video.subtitle : ''}`);
+  }
+  updateCaption(video);
+  updateCaptions.set(id, updateCaption);
   let holdTimer, holdPointer, startX, startY, suppressClick = false;
   function cancelHold() { clearTimeout(holdTimer); holdPointer = undefined; }
   cancelVideoHolds.add(cancelHold);
@@ -332,6 +398,9 @@ window.addEventListener('blur', () => { for (const cancel of cancelVideoHolds) c
 window.addEventListener('hashchange', () => { for (const cancel of cancelVideoHolds) cancel(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) for (const cancel of cancelVideoHolds) cancel(); });
 renderVideos();
+window.addEventListener('online', () => loadDetails());
+window.addEventListener('hashchange', () => loadDetails());
+loadDetails();
 function selectTool(erase) {
   erasing = erase;
   for (const [id, selected] of [['brush', !erase], ['eraser', erase]]) {

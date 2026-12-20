@@ -40,7 +40,7 @@ function element() {
     toDataURL() { return 'data:image/png;base64,test'; },
     requestFullscreen() { sandbox.document.fullscreenElement = this; return Promise.resolve(); },
     showModal() { this.open = true; }, close() { this.open = false; },
-    focus() {}, reset() { elements.get('video-url').value = ''; elements.get('video-name').value = ''; },
+    focus() {}, reset() { elements.get('video-url').value = ''; },
     value: '',
   };
 }
@@ -178,17 +178,17 @@ click('player-fullscreen');
 assert.equal(player.open, true);
 click('close-player');
 assert.equal(player.open, false, 'Back must work without browser fullscreen support');
-function submitVideo(url, title = '') {
+assert.equal(elements.has('video-name'), false);
+function submitVideo(url) {
   elements.get('video-url').value = url;
-  elements.get('video-name').value = title;
   elements.get('add-video').listeners.get('submit')({ preventDefault() {} });
 }
 submitVideo('https://example.com/not-youtube');
 assert.equal(elements.get('video-grid').children.length, 8);
 assert.match(elements.get('library-status').textContent, /valid YouTube/);
-submitVideo('https://youtu.be/XqZsoesa55w', '<b>My pasted video</b>');
+submitVideo('https://youtu.be/XqZsoesa55w');
 assert.equal(elements.get('video-grid').children.length, 9);
-assert.equal(elements.get('video-grid').children[8].children[1].textContent, '<b>My pasted video</b>');
+assert.equal(elements.get('video-grid').children[8].children[1].children[0].textContent, 'A little video');
 submitVideo('https://youtube.com/watch?v=XqZsoesa55w');
 assert.equal(elements.get('video-grid').children.length, 9, 'Equivalent links must not add duplicates');
 storageFails = true;
@@ -237,7 +237,7 @@ const backup = evaluate('exportUrls()');
 const exported = JSON.parse(backup);
 assert.equal(exported.length, 8, 'Export includes all visible built-in and custom videos');
 assert.ok(!exported.some(video => video.url.includes(deletedId)), 'Removed videos stay out of backups');
-assert.deepEqual(exported.at(-1), { title: '<b>My pasted video</b>', url: 'https://youtu.be/XqZsoesa55w' });
+assert.deepEqual(exported.at(-1), { title: 'A little video', url: 'https://youtu.be/XqZsoesa55w' });
 
 function importFile(text) {
   evaluate('importUrls(' + JSON.stringify(text) + ')');
@@ -256,7 +256,7 @@ assert.equal(stored.get('little-play-videos-v1'), beforeImport);
 storageFails = false;
 assert.match(importFile(mixed), /Imported 2 videos. Skipped 1 duplicate. Skipped 2 invalid links/);
 assert.equal(elements.get('video-grid').children.length, 10);
-assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, 'Tanzbär');
+assert.equal(elements.get('video-grid').children.at(-1).children[1].children[0].textContent, 'Tanzbär');
 assert.ok(!JSON.parse(stored.get('little-play-videos-v1')).removed.includes(deletedId), 'Import can restore removed videos');
 assert.match(importFile('https://youtu.be/abcdefghijk\r\n\n12345678901\ninvalid'), /Imported 1 video. Skipped 1 duplicate. Skipped 1 invalid link/);
 assert.equal(elements.get('video-grid').children.length, 11);
@@ -277,15 +277,15 @@ const previousPage = vm.createContext({
   },
 });
 vm.runInContext(videoSource + '\n' + appSource, previousPage);
-assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, '<b>My pasted video</b>');
+assert.equal(elements.get('video-grid').children.at(-1).children[1].children[0].textContent, 'A little video');
 assert.equal(stored.get('little-play-videos-v1'), beforeImport, 'Loading an older page must not change saved links');
 const reloaded = vm.createContext({ ...sandbox });
 vm.runInContext(videoSource + '\n' + appSource, reloaded);
 assert.equal(elements.get('video-grid').children.length, 8, 'Reload must retain additions and deletions');
-assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, '<b>My pasted video</b>');
+assert.equal(elements.get('video-grid').children.at(-1).children[1].children[0].textContent, 'A little video');
 submitVideo(deletedId);
 assert.equal(elements.get('video-grid').children.length, 9, 'Pasting a deleted link restores it once');
-card = elements.get('video-grid').children.find(card => card.children[1].textContent === '<b>My pasted video</b>');
+card = elements.get('video-grid').children.find(card => card.children[1].children[0].textContent === 'A little video');
 card.listeners.get('keydown')({ key: 'Delete', preventDefault() {} });
 click('confirm-delete');
 assert.equal(elements.get('video-grid').children.length, 8);
@@ -307,4 +307,53 @@ for (const asset of assetList) assert.ok(fs.existsSync(path.join(root, asset.spl
 for (const [, url] of html.matchAll(/(?:href|src)="((?:app\.js|styles\.css)[^"]*)"/g)) {
   assert.ok(assetList.includes('./' + url), 'Missing versioned offline asset ' + url);
 }
-console.log('Passed: syntax, cached page startup, stale tab protection, video URLs, URL export/import, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');
+async function checkVideoDetails() {
+  stored.delete('little-play-videos-v1');
+  const test = vm.createContext({ ...sandbox, AbortController, fetch: async () => ({ ok: false }) });
+  const run = expression => vm.runInContext(expression, test);
+  run(videoSource + '\n' + appSource);
+  submitVideo('https://youtu.be/abcdefghijk?t=42');
+  elements.get('videos').hidden = false;
+  await run('loadDetails()');
+  assert.equal(run('library.added[0].pendingDetails'), true, 'Failed lookups must leave a saved, retryable link');
+  const requests = [];
+  test.fetch = async url => {
+    requests.push(new URL(url));
+    return { ok: true, json: async () => ({ title: '<b>Tanzbär</b>', author_name: 'Kinderlieder' }) };
+  };
+  await run('loadDetails()');
+  assert.equal(requests[0].origin, 'https://www.youtube.com');
+  assert.equal(requests[0].searchParams.get('url'), 'https://www.youtube.com/watch?v=abcdefghijk');
+  const caption = elements.get('video-grid').children.at(-1).children[1];
+  assert.equal(caption.children[0].textContent, '<b>Tanzbär</b>');
+  assert.equal(caption.children[1].textContent, 'Kinderlieder');
+  const details = { url: 'https://youtu.be/abcdefghijk', title: '<b>Tanzbär</b>', subtitle: 'Kinderlieder' };
+  assert.deepEqual(JSON.parse(run('exportUrls()')).at(-1), details);
+  assert.deepEqual(JSON.parse(stored.get('little-play-videos-v1')).added[0], details);
+  await run('loadDetails()');
+  assert.equal(requests.length, 1, 'Cached titles and channels need no further request');
+
+  elements.get('videos').hidden = true;
+  run('addVideos([{url: "12345678901", title: "My title"}, "ZYXWVUTSRQP"])');
+  elements.get('videos').hidden = false;
+  const pending = run('loadDetails()');
+  const last = elements.get('video-grid').children.at(-1);
+  last.listeners.get('keydown')({ key: 'Delete', preventDefault() {} });
+  click('confirm-delete');
+  await pending;
+  assert.equal(run('library.added.length'), 2);
+  assert.equal(run('library.added[1].title'), 'My title', 'Imported titles are preserved');
+  assert.equal(run('library.added[1].subtitle'), 'Kinderlieder');
+
+  elements.get('videos').hidden = true;
+  submitVideo('ZYXWVUTSRQP');
+  elements.get('videos').hidden = false;
+  const delayed = run('loadDetails()');
+  elements.get('video-grid').children.at(-1).listeners.get('keydown')({ key: 'Delete', preventDefault() {} });
+  click('confirm-delete');
+  await delayed;
+  assert.equal(run('library.added.length'), 2, 'A response arriving after deletion must not restore a link');
+}
+checkVideoDetails().then(() => {
+  console.log('Passed: syntax, YouTube details and retries, cached page startup, stale tab protection, video URLs, URL export/import, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');
+}).catch(error => { console.error(error); process.exitCode = 1; });
