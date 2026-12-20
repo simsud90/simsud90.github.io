@@ -14,10 +14,6 @@
   <title>Little Play • Watch & Draw</title>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#home" aria-label="Little Play home"><span class="brand-mark">✳</span> little<span>play</span><span class="brand-dot">●</span></a>
-    <div class="header-actions"><span class="made-for">a little space for big imaginations</span><button id="install" hidden>＋ Install</button><button id="fullscreen" class="icon-button" aria-label="Enter full screen">⛶</button></div>
-  </header>
   <main>
     <section id="home" class="page home">
       <div class="activity-grid">
@@ -27,19 +23,37 @@
       <footer class="home-footer"><span>♡</span> Made for little fingers & curious minds <span class="footer-flower">✿</span></footer>
     </section>
     <section id="videos" class="page" hidden>
-      <div class="page-heading"><a href="#home" class="back" aria-label="Back to home">⌂ <span>Home</span></a><div><span class="eyebrow">A LITTLE SCREEN TIME</span><h1>Let’s watch<span class="accent">.</span></h1></div></div>
-      <p class="page-intro">Tap to watch. Hold a picture to remove it.</p>
+      <div class="page-heading">
+        <a href="#home" class="home-button" aria-label="Back to home" title="Home">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>
+          </svg>
+        </a>
+        <h1>Let’s watch<span class="accent">.</span></h1>
+        <p>Tap to watch. Hold a picture to remove it.</p>
+      </div>
       <div id="video-grid" class="video-grid"></div><p id="video-status" class="status" role="status"></p>
       <form id="add-video" class="add-video" aria-label="Add a video">
         <label for="video-url">YouTube link<input id="video-url" type="text" inputmode="url" required placeholder="Paste a YouTube link" autocomplete="off"></label>
         <label for="video-name">Title (optional)<input id="video-name" type="text" maxlength="120" placeholder="A little video"></label>
         <button type="submit">Add video</button>
       </form>
+      <div class="library-actions">
+        <button id="export-urls" type="button">Export URLs</button>
+        <button id="import-urls" type="button">Import URLs</button>
+        <input id="url-file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+        <span>Import adds new videos from a backup or a text file with one link per line.</span>
+      </div>
       <p id="library-status" class="status" role="status"></p>
     </section>
     <section id="draw" class="page drawing-page" aria-label="Drawing" hidden>
       <div class="drawing-workspace">
         <div class="toolbox" role="group" aria-label="Drawing tools">
+          <a href="#home" class="home-button" aria-label="Back to home" title="Home">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>
+            </svg>
+          </a>
           <div id="colors" class="colors" role="group" aria-label="Colors"></div>
           <div class="drawing-tools">
             <button id="brush" class="tool selected" aria-label="Pen" aria-pressed="true">✎</button>

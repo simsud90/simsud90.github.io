@@ -233,6 +233,36 @@ click('confirm-delete');
 assert.equal(elements.get('video-grid').children.length, 8);
 const deletedId = JSON.parse(stored.get('little-play-videos-v1')).removed[0];
 assert.ok(deletedId, 'Default-video deletions must persist');
+const backup = evaluate('exportUrls()');
+const exported = JSON.parse(backup);
+assert.equal(exported.length, 8, 'Export includes all visible built-in and custom videos');
+assert.ok(!exported.some(video => video.url.includes(deletedId)), 'Removed videos stay out of backups');
+assert.deepEqual(exported.at(-1), { title: '<b>My pasted video</b>', url: 'https://youtu.be/XqZsoesa55w' });
+
+function importFile(text) {
+  evaluate('importUrls(' + JSON.stringify(text) + ')');
+  return elements.get('library-status').textContent;
+}
+const beforeImport = stored.get('little-play-videos-v1');
+assert.match(importFile('[{"url":'), /Invalid backup/);
+assert.match(importFile('{}'), /Invalid backup/);
+assert.match(importFile(backup), /Imported 0 videos. Skipped 8 duplicates/);
+assert.equal(stored.get('little-play-videos-v1'), beforeImport, 'Invalid or duplicate-only imports must not change storage');
+const mixed = JSON.stringify([null, 'https://example.com/abcdefghijk', deletedId, { url: 'abcdefghijk', title: 'Tanzbär' }, 'https://youtu.be/abcdefghijk']);
+storageFails = true;
+assert.match(importFile(mixed), /Could not save/);
+assert.equal(elements.get('video-grid').children.length, 8);
+assert.equal(stored.get('little-play-videos-v1'), beforeImport);
+storageFails = false;
+assert.match(importFile(mixed), /Imported 2 videos. Skipped 1 duplicate. Skipped 2 invalid links/);
+assert.equal(elements.get('video-grid').children.length, 10);
+assert.equal(elements.get('video-grid').children.at(-1).children[1].textContent, 'Tanzbär');
+assert.ok(!JSON.parse(stored.get('little-play-videos-v1')).removed.includes(deletedId), 'Import can restore removed videos');
+assert.match(importFile('https://youtu.be/abcdefghijk\r\n\n12345678901\ninvalid'), /Imported 1 video. Skipped 1 duplicate. Skipped 1 invalid link/);
+assert.equal(elements.get('video-grid').children.length, 11);
+
+// Restore the earlier library for the reload and manual recovery checks.
+stored.set('little-play-videos-v1', beforeImport);
 const reloaded = vm.createContext({ ...sandbox });
 vm.runInContext(videoSource + '\n' + appSource, reloaded);
 assert.equal(elements.get('video-grid').children.length, 8, 'Reload must retain additions and deletions');
@@ -258,4 +288,4 @@ for (const icon of manifest.icons) {
 const serviceWorker = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const assetList = vm.runInNewContext(serviceWorker.match(/const ASSETS = (\[[^;]+\]);/)[1]);
 for (const asset of assetList) assert.ok(fs.existsSync(path.join(root, asset)), 'Missing offline asset ' + asset);
-console.log('Passed: syntax, video URLs, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');
+console.log('Passed: syntax, video URLs, URL export/import, pasted links, duplicate prevention, persistent additions/deletions, storage failures, long-press timing/cancellation, keyboard deletion, simplified drawing with multitouch and autosave, player exit/fullscreen/cleanup, icons, and offline assets.');

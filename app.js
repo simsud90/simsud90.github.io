@@ -55,13 +55,6 @@ async function requestFullscreen(element) {
     else if (element.webkitRequestFullscreen) element.webkitRequestFullscreen();
   } catch { /* The viewport-filling player remains available when fullscreen is denied. */ }
 }
-$('fullscreen').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else requestFullscreen(document.documentElement);
-});
-document.addEventListener('fullscreenchange', () => {
-  $('fullscreen').setAttribute('aria-label', document.fullscreenElement ? 'Exit full screen' : 'Enter full screen');
-});
 
 export function youtubeId(value) {
   if (typeof value !== 'string') return null;
@@ -125,6 +118,7 @@ try {
   }
 } catch {
   libraryAvailable = false;
+  $('export-urls').disabled = $('import-urls').disabled = true;
   $('library-status').textContent = 'The saved video library could not be loaded. Video changes are disabled to protect it. Check this site\u2019s device storage and reload.';
 }
 function saveLibrary(next) {
@@ -155,31 +149,98 @@ $('confirm-delete').addEventListener('click', () => {
   $('library-status').textContent = 'Video removed from this device.';
   $('video-url').focus();
 });
+function currentVideos() {
+  const addedIds = new Set(library.added.map(video => youtubeId(video.url)));
+  const removedIds = new Set(library.removed);
+  return [...videos.filter(video => !addedIds.has(youtubeId(video.url))), ...library.added]
+    .filter(video => !removedIds.has(youtubeId(video.url)));
+}
+
+// Validate the whole batch before saving, including duplicates within the file.
+function addVideos(entries) {
+  const existing = new Set(currentVideos().map(video => youtubeId(video.url)));
+  const additions = new Map();
+  let duplicates = 0, invalid = 0;
+  for (const entry of entries) {
+    const id = youtubeId(typeof entry === 'string' ? entry : entry?.url);
+    if (!id) { invalid++; continue; }
+    if (existing.has(id) || additions.has(id)) { duplicates++; continue; }
+    const original = videos.find(video => youtubeId(video.url) === id);
+    const name = typeof entry.title === 'string' ? entry.title.trim().slice(0, 120) : '';
+    additions.set(id, { title: name || original?.title || 'A little video', url: `https://youtu.be/${id}` });
+  }
+  if (additions.size) {
+    const next = {
+      added: [...library.added.filter(video => !additions.has(youtubeId(video.url))), ...additions.values()],
+      removed: library.removed.filter(id => !additions.has(id)),
+    };
+    if (!saveLibrary(next)) return null;
+    renderVideos();
+  }
+  return { added: additions.size, duplicates, invalid };
+}
+
 $('add-video').addEventListener('submit', (event) => {
   event.preventDefault();
   if (!libraryAvailable) return;
-  const id = youtubeId($('video-url').value);
-  if (!id) { $('library-status').textContent = 'Paste a valid YouTube link or video ID.'; return; }
-  if (currentVideos().some(video => youtubeId(video.url) === id)) {
-    $('library-status').textContent = 'That video is already in your library.';
-    return;
-  }
-  const original = videos.find(video => youtubeId(video.url) === id);
-  const title = $('video-name').value.trim() || original?.title || 'A little video';
-  const next = {
-    added: [...library.added.filter(video => youtubeId(video.url) !== id), { title, url: `https://youtu.be/${id}` }],
-    removed: library.removed.filter(removed => removed !== id),
-  };
-  if (!saveLibrary(next)) return;
+  const result = addVideos([{ url: $('video-url').value, title: $('video-name').value }]);
+  if (!result) return;
+  if (result.invalid) { $('library-status').textContent = 'Paste a valid YouTube link or video ID.'; return; }
+  if (result.duplicates) { $('library-status').textContent = 'That video is already in your library.'; return; }
   $('add-video').reset();
-  renderVideos();
   $('library-status').textContent = 'Video added and saved on this device.';
 });
-function currentVideos() {
-  const addedIds = new Set(library.added.map(video => youtubeId(video.url)));
-  return [...videos.filter(video => !addedIds.has(youtubeId(video.url))), ...library.added]
-    .filter(video => !library.removed.includes(youtubeId(video.url)));
+
+function exportUrls() {
+  const entries = currentVideos()
+    .filter(video => youtubeId(video.url))
+    .map(({ url, title }) => ({ url, title }));
+  return JSON.stringify(entries, null, 2);
 }
+$('export-urls').addEventListener('click', () => {
+  if (!libraryAvailable) return;
+  const file = new Blob([exportUrls()], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'little-play-videos.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+});
+
+function importUrls(text) {
+  const input = text.trim();
+  let entries;
+  if (input.startsWith('[') || input.startsWith('{')) {
+    try { entries = JSON.parse(input); } catch { /* Report malformed backups below. */ }
+  } else {
+    entries = input.split(/\r?\n/).filter(line => line.trim());
+  }
+  if (!Array.isArray(entries)) {
+    $('library-status').textContent = 'Invalid backup. Choose a Little Play JSON file or a text file with one link per line.';
+    return;
+  }
+  const result = addVideos(entries);
+  if (!result) return;
+  const { added, duplicates, invalid } = result;
+  $('library-status').textContent = `Imported ${added} video${added === 1 ? '' : 's'}.` +
+    (duplicates ? ` Skipped ${duplicates} duplicate${duplicates === 1 ? '' : 's'}.` : '') +
+    (invalid ? ` Skipped ${invalid} invalid link${invalid === 1 ? '' : 's'}.` : '');
+}
+$('import-urls').addEventListener('click', () => $('url-file').click());
+$('url-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file || !libraryAvailable) return;
+  event.target.value = '';
+  let text;
+  try { text = await file.text(); }
+  catch {
+    $('library-status').textContent = 'Could not read that file. Please choose another one.';
+    return;
+  }
+  importUrls(text);
+  $('library-status').scrollIntoView({ block: 'nearest' });
+});
+
 let invalidVideos = 0;
 const cancelVideoHolds = new Set();
 function renderVideos() {
@@ -350,13 +411,6 @@ try {
   } else finishRestoring();
 } catch { finishRestoring(); announce('Automatic saving is unavailable on this device.'); }
 
-let installPrompt;
-window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; $('install').hidden = false; });
-$('install').addEventListener('click', async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('install').hidden = true;
-});
-window.addEventListener('appinstalled', () => { $('install').hidden = true; installPrompt = null; });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   navigator.serviceWorker.register('./sw.js').catch(() => {
     $('video-status').textContent = 'Offline setup was unavailable. Reload while connected to try again.';
